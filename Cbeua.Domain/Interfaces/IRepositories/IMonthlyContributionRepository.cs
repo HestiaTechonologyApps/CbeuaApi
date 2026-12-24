@@ -41,6 +41,8 @@ namespace Cbeua.Domain.Interfaces.IRepositories
         Task<(List<ContributionDetail>, int)> GetWrongCirclePagedAsync(long id, int page, int size, CancellationToken ct);
         Task<(List<ContributionDetail>, int)> GetParkedPagedAsync(long id, int page, int size, CancellationToken ct);
         Task<(List<ContributionDetail>, int)> GetAllPagedAsync(long id, int page, int size, CancellationToken ct);
+
+        Task<HashSet<long>> GetDiscrepancyIdsAsync(List<ContributionDetail> rows, CancellationToken ct);
         Task<int> GetNewMemberCountAsync(long id, CancellationToken ct = default);
         void InvalidateReportCache(long masterId);
 

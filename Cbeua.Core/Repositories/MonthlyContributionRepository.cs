@@ -856,6 +856,28 @@ namespace Cbeua.Core.Repositories
             PageSqlAsync(_context.ContributionDetails.AsNoTracking()
                 .Where(d => d.ContributionMasterId == id), page, size, ct);
 
+
+
+        // IDs of the rows whose member, branch or circle doesn't exist.
+        public async Task<HashSet<long>> GetDiscrepancyIdsAsync(
+            List<ContributionDetail> rows, CancellationToken ct)
+        {
+            var members = (await _context.Members.AsNoTracking()
+                .Where(m => !m.IsDeleted).Select(m => m.StaffNo).ToListAsync(ct)).ToHashSet();
+            var branches = (await _context.Branches.AsNoTracking()
+                .Where(b => !b.IsDeleted).Select(b => b.DpCode).ToListAsync(ct)).ToHashSet();
+            var circles = (await _context.Circles.AsNoTracking()
+                .Where(c => !c.IsDeleted).Select(c => c.CircleCode).ToListAsync(ct)).ToHashSet();
+
+            return rows
+                .Where(d => !(int.TryParse(d.StaffNo?.Trim(), out var s) && members.Contains(s))
+                         || !(int.TryParse(d.DpCode?.Trim(), out var b) && branches.Contains(b))
+                         || !circles.Any(c => c == d.Circle))
+                .Select(d => d.ContributionDetailId)
+                .ToHashSet();
+        }
+
+
         public async Task<int> GetNewMemberCountAsync(long id, CancellationToken ct = default) =>
             (await GetMatchingIdsAsync(id, "NEWMEMBERS", ct)).Count;
 

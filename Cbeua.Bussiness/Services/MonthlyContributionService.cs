@@ -2517,7 +2517,30 @@ namespace Cbeua.Bussiness.Services
                     case "ALL":
                         {
                             var (items, total) = await _repo.GetAllPagedAsync(contributionMasterId, pageNumber, pageSize, ct);
-                            return ToPagedResponse(items, total, pageNumber, pageSize);
+                            var badIds = await _repo.GetDiscrepancyIdsAsync(items, ct);
+
+                            var rows = items.Select(d => new
+                            {
+                                d.ContributionDetailId,
+                                d.FullString,
+                                d.Circle,
+                                d.Month,
+                                d.Year,
+                                d.DpCode,
+                                d.StaffNo,
+                                d.Name,
+                                d.Designation,
+                                d.Amount,
+                                d.isParked,
+                                d.ContributionMasterId,
+                                d.ParkReason,
+                                d.Parkedon,
+                                d.UnParkedon,
+                                d.Total,
+                                HasDiscrepancy = badIds.Contains(d.ContributionDetailId)
+                            }).ToList();
+
+                            return ToPagedResponse(rows, total, pageNumber, pageSize);
                         }
                     case "DEFAULTER":
                         // unchanged from your current code
