@@ -22,6 +22,17 @@ namespace Cbeua.Domain.DTO
     }
     namespace Cbeua.Domain.DTO
     {
+        //new code
+        public class ApprovalCheckDto
+        {
+            public int Parked { get; set; }
+            public int NewMembers { get; set; }
+            public int WrongBranch { get; set; }
+            public int WrongCircle { get; set; }
+            public bool HasDiscrepancies => Parked + NewMembers + WrongBranch + WrongCircle > 0;
+            public int TotalRows { get; set; }
+            public List<AccountReadyDto> ReadyRows { get; set; } = new();
+        }
         public class AccountReadyDto
         {
             public long ContributionDetailId { get; set; }

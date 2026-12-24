@@ -15,7 +15,9 @@ namespace Cbeua.Domain.Interfaces.IRepositories
         Task AddAsync(ContributionMaster master);
         void Update(ContributionMaster master);
         void Delete(ContributionMaster master);
-        Task<List<AccountReadyDto>> GetDetailsWithLookupsAsync(long masterId);
+        //Task<List<AccountReadyDto>> GetDetailsWithLookupsAsync(long masterId);
+        //new code
+        Task<ApprovalCheckDto> CheckForApprovalAsync(long masterId);
         Task<List<ParkedDetailDto>> GetParkedDetailsAsync(long masterId);
         Task AddAccountsRangeAsync(List<Accounts> accounts);
         Task<bool> ContributionExistsForMonthYearAsync(string month, string year);
