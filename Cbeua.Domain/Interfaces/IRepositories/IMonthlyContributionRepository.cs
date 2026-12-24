@@ -33,6 +33,11 @@ namespace Cbeua.Domain.Interfaces.IRepositories
 
         Task<(List<ContributionDetail>, int)> GetNewMembersPagedAsync(long id, int page, int size, CancellationToken ct);
         Task<(List<ContributionDetail>, int)> GetWrongBranchPagedAsync(long id, int page, int size, CancellationToken ct);
+        
+        //newly added code for valid 
+        Task<(List<ContributionDetail>, int)> GetValidPagedAsync(long id, int page, int size, CancellationToken ct);
+
+
         Task<(List<ContributionDetail>, int)> GetWrongCirclePagedAsync(long id, int page, int size, CancellationToken ct);
         Task<(List<ContributionDetail>, int)> GetParkedPagedAsync(long id, int page, int size, CancellationToken ct);
         Task<(List<ContributionDetail>, int)> GetAllPagedAsync(long id, int page, int size, CancellationToken ct);
