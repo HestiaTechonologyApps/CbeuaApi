@@ -3,6 +3,8 @@ using Cbeua.Domain.Entities;
 using Cbeua.Domain.Interfaces.IRepositories;
 using Cbeua.Domain.Interfaces.IServices;
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace Cbeua.Bussiness.Services
@@ -166,6 +168,115 @@ namespace Cbeua.Bussiness.Services
                 };
             }
         }
+
+        // ── Park many specific rows at once ───────────────────────────────
+        public async Task<CustomApiResponse> ParkItemsAsync(long masterId, List<long> detailIds, string parkReason)
+        {
+            try
+            {
+                if (detailIds == null || detailIds.Count == 0)
+                    return Fail("Select at least one item to park.", 400);
+                if (string.IsNullOrWhiteSpace(parkReason))
+                    return Fail("Please provide a reason for parking.", 400);
+
+                var blocked = await EnsureCanParkAsync(masterId);
+                if (blocked != null) return blocked;
+
+                int requested = detailIds.Distinct().Count();
+                int parked = await _repo.ParkDetailsAsync(masterId, detailIds, parkReason.Trim());
+
+                bool totalsRefreshed = await TryRefreshAfterBulkParkAsync(masterId, parked);
+
+                return new CustomApiResponse
+                {
+                    IsSucess = true,
+                    StatusCode = 200,
+                    Value = new
+                    {
+                        Requested = requested,
+                        Parked = parked,
+                        // already parked, or not part of this contribution
+                        Skipped = requested - parked,
+                        TotalsRefreshed = totalsRefreshed
+                    }
+                };
+            }
+            catch (Exception ex)
+            {
+                return Fail($"Exception: {ex.Message} | Inner: {ex.InnerException?.Message}", 500);
+            }
+        }
+
+        // ── Park every unparked discrepancy of a type (or all types) ──────
+        public async Task<CustomApiResponse> ParkDiscrepanciesAsync(long masterId, string reportType, string parkReason)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(parkReason))
+                    return Fail("Please provide a reason for parking.", 400);
+
+                var type = (reportType ?? "ALL").Trim().ToUpper();
+                var allowed = new[] { "NEWMEMBERS", "WRONGBRANCH", "WRONGCIRCLE", "ALL" };
+                if (!allowed.Contains(type))
+                    return Fail($"Unknown report type: {reportType}. Use NEWMEMBERS, WRONGBRANCH, WRONGCIRCLE or ALL.", 400);
+
+                var blocked = await EnsureCanParkAsync(masterId);
+                if (blocked != null) return blocked;
+
+                var discrepancies = await _repo.GetUnparkedDiscrepancyIdsAsync(masterId);
+                var ids = type == "ALL"
+                    ? discrepancies.Values.SelectMany(v => v).Distinct().ToList()
+                    : discrepancies[type];
+
+                int parked = ids.Count == 0
+                    ? 0
+                    : await _repo.ParkDetailsAsync(masterId, ids, parkReason.Trim());
+
+                bool totalsRefreshed = await TryRefreshAfterBulkParkAsync(masterId, parked);
+
+                return new CustomApiResponse
+                {
+                    IsSucess = true,
+                    StatusCode = 200,
+                    Value = new { ReportType = type, Parked = parked, TotalsRefreshed = totalsRefreshed }
+                };
+            }
+            catch (Exception ex)
+            {
+                return Fail($"Exception: {ex.Message} | Inner: {ex.InnerException?.Message}", 500);
+            }
+        }
+
+        // Same rule as single-row parking: nothing can be parked once the
+        // contribution is approved.
+        private async Task<CustomApiResponse?> EnsureCanParkAsync(long masterId)
+        {
+            var status = await _repo.GetMasterStatusAsync(masterId);
+            if (status == null)
+                return Fail("Contribution master not found", 404);
+            if (status.Trim().ToUpper() == "APPROVED")
+                return Fail("This contribution is already approved. Items cannot be parked.", 400);
+            return null;
+        }
+
+        // Parked rows leave the header totals, same as single-row parking.
+        // The rows stay parked even when the refresh fails, so it only reports back.
+        private async Task<bool> TryRefreshAfterBulkParkAsync(long masterId, int parked)
+        {
+            if (parked == 0) return true;
+            try
+            {
+                await RefreshMasterNumbersAsync(masterId, updateNewMemberCount: false);
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private static CustomApiResponse Fail(string error, int statusCode) =>
+            new CustomApiResponse { IsSucess = false, Error = error, StatusCode = statusCode };
 
         public async Task<CustomApiResponse> UnParkItemAsync(long detailId, int currentUserId)
         {
