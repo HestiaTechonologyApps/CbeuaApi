@@ -936,6 +936,19 @@ namespace Cbeua.Core.Repositories
                 .ToListAsync(ct);
             return parkedIds.Count(x => newIds.Contains(x));
         }
+
+        // Removes all detail rows (parked and unparked) of one contribution.
+        // Nothing is deleted in the database until SaveChangesAsync() is called.
+        public async Task DeleteContributionDetailsByMasterIdAsync(long masterId)
+        {
+            var details = await _context.ContributionDetails
+                .Where(d => d.ContributionMasterId == masterId)
+                .ToListAsync();
+
+            _context.ContributionDetails.RemoveRange(details);
+        }
+
+
         // <<< NEW CODE END
     }
 }
