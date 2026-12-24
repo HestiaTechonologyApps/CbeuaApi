@@ -811,6 +811,41 @@ namespace Cbeua.Core.Repositories
                 .Where(d => d.ContributionMasterId == id && !codes.Contains(d.Circle)), page, size, ct);
         }
 
+
+
+        //newly added code for valid
+        // Records with no discrepancy: not parked, and member, branch and circle all exist.
+        // Not cached, so parking a row or fixing master data shows up on the next request.
+        public async Task<(List<ContributionDetail>, int)> GetValidPagedAsync(
+            long id, int page, int size, CancellationToken ct)
+        {
+            var rows = await _context.ContributionDetails.AsNoTracking()
+                .Where(d => d.ContributionMasterId == id && !d.isParked)
+                .Select(d => new { d.ContributionDetailId, d.StaffNo, d.DpCode, d.Circle })
+                .ToListAsync(ct);
+
+            var members = (await _context.Members.AsNoTracking()
+                .Where(m => !m.IsDeleted).Select(m => m.StaffNo).ToListAsync(ct)).ToHashSet();
+            var branches = (await _context.Branches.AsNoTracking()
+                .Where(b => !b.IsDeleted).Select(b => b.DpCode).ToListAsync(ct)).ToHashSet();
+            var circles = (await _context.Circles.AsNoTracking()
+                .Where(c => !c.IsDeleted).Select(c => c.CircleCode).ToListAsync(ct)).ToHashSet();
+
+            var ids = rows
+                .Where(r => int.TryParse(r.StaffNo?.Trim(), out var s) && members.Contains(s)
+                         && int.TryParse(r.DpCode?.Trim(), out var b) && branches.Contains(b)
+                         && circles.Any(c => c == r.Circle))
+                .Select(r => r.ContributionDetailId)
+                .OrderBy(x => x)
+                .ToList();
+
+            return await PageByIdsAsync(ids, page, size, ct);
+        }
+
+
+        //end of code for valid
+
+
         public Task<(List<ContributionDetail>, int)> GetParkedPagedAsync(
             long id, int page, int size, CancellationToken ct) =>
             PageSqlAsync(_context.ContributionDetails.AsNoTracking()

@@ -2506,6 +2506,14 @@ namespace Cbeua.Bussiness.Services
                             var (items, total) = await _repo.GetParkedPagedAsync(contributionMasterId, pageNumber, pageSize, ct);
                             return ToPagedResponse(items, total, pageNumber, pageSize);
                         }
+                    //NEW CODE FOR VALID REPORT
+                    case "VALID":
+                        {
+                            var (items, total) = await _repo.GetValidPagedAsync(contributionMasterId, pageNumber, pageSize, ct);
+                            return ToPagedResponse(items, total, pageNumber, pageSize);
+                        }
+
+
                     case "ALL":
                         {
                             var (items, total) = await _repo.GetAllPagedAsync(contributionMasterId, pageNumber, pageSize, ct);
