@@ -35,7 +35,7 @@ namespace Cbeua.Api.Controllers
             }
             catch (Exception ex)
             {
-                response.IsSucess = false;
+                 response.IsSucess = false;
                 response.Error = ex.Message;
                 response.StatusCode = 500;
             }
