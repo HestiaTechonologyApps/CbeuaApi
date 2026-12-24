@@ -59,6 +59,12 @@ namespace Cbeua.Bussiness.Services
         }
         // <<< NEW CODE END
 
+        //new code
+        private async Task<bool> IsMasterApprovedAsync(long masterId)
+        {
+            var master = await _monthlyRepo.GetContributionMasterByIdAsync(masterId);
+            return master?.ContributionStatus?.Trim().ToUpper() == "APPROVED";
+        }
         public async Task<CustomApiResponse> GetByIdAsync(long detailId)
         {
             try
@@ -108,6 +114,15 @@ namespace Cbeua.Bussiness.Services
                     {
                         IsSucess = false,
                         Error = "Item is already parked",
+                        StatusCode = 400
+                    };
+
+                //new code: check if master is approved
+                if (await IsMasterApprovedAsync(detail.ContributionMasterId))
+                    return new CustomApiResponse
+                    {
+                        IsSucess = false,
+                        Error = "This contribution is already approved. Items cannot be parked.",
                         StatusCode = 400
                     };
 
@@ -172,11 +187,19 @@ namespace Cbeua.Bussiness.Services
                         Error = "Item is not parked",
                         StatusCode = 400
                     };
+                //new code: check if master is approved
+                if (await IsMasterApprovedAsync(detail.ContributionMasterId))
+                    return new CustomApiResponse
+                    {
+                        IsSucess = false,
+                        Error = "This contribution is already approved. Items cannot be unparked.",
+                        StatusCode = 400
+                    };
 
                 // Parse values from detail
                 if (!int.TryParse(detail.StaffNo, out int staffNo) ||
-                    !int.TryParse(detail.Year, out int year) ||
-                    !int.TryParse(detail.Month, out int month) ||
+                    //!int.TryParse(detail.Year, out int year) ||
+                    //!int.TryParse(detail.Month, out int month) ||
                     !int.TryParse(detail.DpCode, out int dpCode))
                 {
                     return new CustomApiResponse
@@ -198,14 +221,14 @@ namespace Cbeua.Bussiness.Services
                     };
 
                 // Check if already posted to Accounts
-                bool alreadyPosted = await _repo.AccountsEntryExistsAsync(memberId.Value, year, month);
-                if (alreadyPosted)
-                    return new CustomApiResponse
-                    {
-                        IsSucess = false,
-                        Error = "Contribution already exists in accounts for this member",
-                        StatusCode = 400
-                    };
+                //bool alreadyPosted = await _repo.AccountsEntryExistsAsync(memberId.Value, year, month);
+                //if (alreadyPosted)
+                //    return new CustomApiResponse
+                //    {
+                //        IsSucess = false,
+                //        Error = "Contribution already exists in accounts for this member",
+                //        StatusCode = 400
+                //    };
 
                 // Get BranchId from DpCode
                 int? branchId = await _repo.GetBranchIdByDpCodeAsync(dpCode);
@@ -228,20 +251,20 @@ namespace Cbeua.Bussiness.Services
                     };
 
                 // Post to Accounts
-                var account = new Accounts
-                {
-                    CircleId = circleId.Value,
-                    BranchId = branchId.Value,
-                    MemeberId = memberId.Value,
-                    MonthCode = month,
-                    YearOf = year,
-                    Amount = detail.Amount,
-                    Reference = "Bank File",
-                    Remark = $"{detail.ContributionMasterId}/{detail.ContributionDetailId}",
-                    TransMode = 8
-                };
+                //var account = new Accounts
+                //{
+                //    CircleId = circleId.Value,
+                //    BranchId = branchId.Value,
+                //    MemeberId = memberId.Value,
+                //    MonthCode = month,
+                //    YearOf = year,
+                //    Amount = detail.Amount,
+                //    Reference = "Bank File",
+                //    Remark = $"{detail.ContributionMasterId}/{detail.ContributionDetailId}",
+                //    TransMode = 8
+                //};
 
-                await _repo.AddAccountAsync(account);
+                //await _repo.AddAccountAsync(account);
 
                 // Unpark the detail
                 detail.isParked = false;
@@ -257,14 +280,16 @@ namespace Cbeua.Bussiness.Services
                 //   new members   recounted (this person is a member now, so the count goes down)
                 // If this refresh fails, the unpark itself already succeeded, so we do not return an error
                 // (otherwise the user would click Unpark again and get "Item is not parked").
-                string unparkNote = "Item unparked and posted to accounts successfully";
+                //string unparkNote = "Item unparked and posted to accounts successfully";
+                //new code: changed message to indicate that the item will go to accounts when the contribution is approved
+                string unparkNote = "Item unparked successfully. It will go to accounts when the contribution is approved";
                 try
                 {
                     await RefreshMasterNumbersAsync(detail.ContributionMasterId, updateNewMemberCount: true);
                 }
                 catch (Exception)
                 {
-                    unparkNote = "Item unparked and posted to accounts successfully (header totals could not be refreshed)";
+                    unparkNote = "Item unparked successfully (header totals could not be refreshed)";
                 }
                 // <<< NEW CODE END
 

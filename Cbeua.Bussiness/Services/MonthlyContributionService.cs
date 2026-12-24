@@ -1386,6 +1386,15 @@ namespace Cbeua.Bussiness.Services
             if (monthly == null || monthly.IsDeleted)
                 return new CustomApiResponse { IsSucess = false, Error = "Not found", StatusCode = 404 };
 
+            //new code to check if any contribution master is approved before deleting
+            if (await IsMonthApprovedAsync(monthly.MonthCode, monthly.YearOf))
+                return new CustomApiResponse
+                {
+                    IsSucess = false,
+                    Error = "Contribution is already approved and cannot be deleted.",
+                    StatusCode = 400
+                };
+
             var masters = _repo.GetExistingContributionMasters(
                 monthly.MonthCode.ToString(),
                 monthly.YearOf.ToString()
@@ -1492,6 +1501,14 @@ namespace Cbeua.Bussiness.Services
         {
             try
             {
+                //new code
+                if (await IsMonthApprovedAsync(monthCode, yearOf))
+                    return new CustomApiResponse
+                    {
+                        IsSucess = false,
+                        Error = "This month's contribution is already approved and cannot be uploaded again.",
+                        StatusCode = 400
+                    };
                 var existingDto = _repo.GetQueryableMonthlyContributions()
                     .Where(mc => mc.MonthCode == monthCode && mc.YearOf == yearOf)
                     .FirstOrDefault();
@@ -2569,6 +2586,13 @@ namespace Cbeua.Bussiness.Services
         //    // but use `items` as-is (already one page) and `total` for the total count.
         //    // Do NOT call Skip/Take again here.
         //}
+        //new code: get actual year from YearMaster table
+        private async Task<bool> IsMonthApprovedAsync(int monthCode, int yearOf)
+        {
+            var actualYear = await GetActualYear(yearOf);
+            return _repo.GetExistingContributionMasters(monthCode.ToString(), actualYear.ToString())
+                .Any(m => m.ContributionStatus?.Trim().ToUpper() == "APPROVED");
+        }
         private async Task<int> GetActualYear(int yearOf)
         {
             var yearMaster = await _yearMasterRepository.GetByIdAsync(yearOf);

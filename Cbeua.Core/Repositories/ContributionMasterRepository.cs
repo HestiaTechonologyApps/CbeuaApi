@@ -106,59 +106,131 @@ namespace Cbeua.Core.Repositories
             _context.ContributionMasters.Remove(master);
         }
 
-        public async Task<List<AccountReadyDto>> GetDetailsWithLookupsAsync(long masterId)
+        //public async Task<List<AccountReadyDto>> GetDetailsWithLookupsAsync(long masterId)
+        //{
+        //    var rawDetails = await (
+        //        from detail in _context.ContributionDetails
+        //        where detail.ContributionMasterId == masterId && !detail.isParked
+        //        select new
+        //        {
+        //            detail.ContributionDetailId,
+        //            detail.ContributionMasterId,
+        //            MemberId = _context.Members
+        //                .Where(m => m.StaffNo.ToString() == detail.StaffNo && !m.IsDeleted)
+        //                .Select(m => (int?)m.MemberId)
+        //                .FirstOrDefault(),
+        //            BranchId = _context.Branches
+        //                .Where(b => b.DpCode.ToString() == detail.DpCode && !b.IsDeleted)
+        //                .Select(b => (int?)b.BranchId)
+        //                .FirstOrDefault(),
+        //            CircleId = detail.Circle == null
+        //                ? (int?)null
+        //                : _context.Circles
+        //                    .Where(c => c.CircleCode == detail.Circle && !c.IsDeleted)
+        //                    .Select(c => (int?)c.CircleId)
+        //                    .FirstOrDefault(),
+        //            detail.Month,
+        //            detail.Year,
+        //            detail.Amount
+        //        }
+        //    ).ToListAsync();
+
+        //    // Guard: skip rows that couldn't resolve a valid Member/Branch —
+        //    // these would otherwise insert an Accounts row with a null/invalid FK.
+        //    var invalidRows = rawDetails.Where(d => d.MemberId == null || d.BranchId == null).ToList();
+        //    if (invalidRows.Any())
+        //    {
+        //        // TODO: decide how you want to surface these — log, park, or throw.
+        //        // For now they're filtered out silently below.
+        //    }
+
+        //    return rawDetails
+        //        .Where(d => d.MemberId != null && d.BranchId != null)
+        //        .Select(d => new AccountReadyDto
+        //        {
+        //            ContributionDetailId = d.ContributionDetailId,
+        //            ContributionMasterId = d.ContributionMasterId,
+        //            MemberId = d.MemberId.Value,
+        //            BranchId = d.BranchId.Value,
+        //            CircleId = d.CircleId ?? 0, // adjust default/handling if CircleId is required downstream
+        //            MonthCode = int.Parse(d.Month),
+        //            YearOf = int.Parse(d.Year),
+        //            Amount = d.Amount
+        //        }).ToList();
+        //}
+        //new code
+        public async Task<ApprovalCheckDto> CheckForApprovalAsync(long masterId)
         {
-            var rawDetails = await (
-                from detail in _context.ContributionDetails
-                where detail.ContributionMasterId == masterId && !detail.isParked
-                select new
-                {
-                    detail.ContributionDetailId,
-                    detail.ContributionMasterId,
-                    MemberId = _context.Members
-                        .Where(m => m.StaffNo.ToString() == detail.StaffNo && !m.IsDeleted)
-                        .Select(m => (int?)m.MemberId)
-                        .FirstOrDefault(),
-                    BranchId = _context.Branches
-                        .Where(b => b.DpCode.ToString() == detail.DpCode && !b.IsDeleted)
-                        .Select(b => (int?)b.BranchId)
-                        .FirstOrDefault(),
-                    CircleId = detail.Circle == null
-                        ? (int?)null
-                        : _context.Circles
-                            .Where(c => c.CircleCode == detail.Circle && !c.IsDeleted)
-                            .Select(c => (int?)c.CircleId)
-                            .FirstOrDefault(),
-                    detail.Month,
-                    detail.Year,
-                    detail.Amount
-                }
-            ).ToListAsync();
+            var rows = await _context.ContributionDetails.AsNoTracking()
+                .Where(d => d.ContributionMasterId == masterId)
+                .ToListAsync();
 
-            // Guard: skip rows that couldn't resolve a valid Member/Branch —
-            // these would otherwise insert an Accounts row with a null/invalid FK.
-            var invalidRows = rawDetails.Where(d => d.MemberId == null || d.BranchId == null).ToList();
-            if (invalidRows.Any())
+            var members = (await _context.Members.AsNoTracking()
+                    .Where(m => !m.IsDeleted)
+                    .Select(m => new { m.StaffNo, m.MemberId })
+                    .ToListAsync())
+                .GroupBy(m => m.StaffNo)
+                .ToDictionary(g => g.Key, g => g.First().MemberId);
+
+            var branches = (await _context.Branches.AsNoTracking()
+                    .Where(b => !b.IsDeleted)
+                    .Select(b => new { b.DpCode, b.BranchId })
+                    .ToListAsync())
+                .GroupBy(b => b.DpCode)
+                .ToDictionary(g => g.Key, g => g.First().BranchId);
+
+            var circles = (await _context.Circles.AsNoTracking()
+                    .Where(c => !c.IsDeleted && c.CircleCode != null)
+                    .Select(c => new { Code = c.CircleCode!.Value, c.CircleId })
+                    .ToListAsync())
+                .GroupBy(c => c.Code)
+                .ToDictionary(g => g.Key, g => g.First().CircleId);
+
+            // Rows already in Accounts (posted by the old Unpark). Do not post them twice.
+            var prefix = $"{masterId}/";
+            var posted = (await _context.Accounts.AsNoTracking()
+                    .Where(a => a.Remark.StartsWith(prefix))
+                    .Select(a => a.Remark)
+                    .ToListAsync())
+                .ToHashSet();
+
+            var result = new ApprovalCheckDto { TotalRows = rows.Count };
+
+            foreach (var d in rows)
             {
-                // TODO: decide how you want to surface these — log, park, or throw.
-                // For now they're filtered out silently below.
-            }
+                int memberId = 0, branchId = 0;
 
-            return rawDetails
-                .Where(d => d.MemberId != null && d.BranchId != null)
-                .Select(d => new AccountReadyDto
+                bool isMember = int.TryParse(d.StaffNo?.Trim(), out var staffNo)
+                                && members.TryGetValue(staffNo, out memberId);
+                bool hasBranch = int.TryParse(d.DpCode?.Trim(), out var dpCode)
+                                 && branches.TryGetValue(dpCode, out branchId);
+                bool hasCircle = circles.TryGetValue(d.Circle, out var circleId);
+
+                if (d.isParked) result.Parked++;
+                if (!isMember) result.NewMembers++;
+                if (!hasBranch) result.WrongBranch++;
+                if (!hasCircle) result.WrongCircle++;
+
+                if (d.isParked || !isMember || !hasBranch || !hasCircle) continue;
+
+                var remark = $"{masterId}/{d.ContributionDetailId}";
+                if (posted.Contains(remark)) continue;
+
+                result.ReadyRows.Add(new AccountReadyDto
                 {
                     ContributionDetailId = d.ContributionDetailId,
                     ContributionMasterId = d.ContributionMasterId,
-                    MemberId = d.MemberId.Value,
-                    BranchId = d.BranchId.Value,
-                    CircleId = d.CircleId ?? 0, // adjust default/handling if CircleId is required downstream
+                    MemberId = memberId,
+                    BranchId = branchId,
+                    CircleId = circleId,
                     MonthCode = int.Parse(d.Month),
                     YearOf = int.Parse(d.Year),
                     Amount = d.Amount
-                }).ToList();
-        }
+                });
+            }
 
+            return result;
+        }
         public async Task AddAccountsRangeAsync(List<Accounts> accounts)
         {
             await _context.Accounts.AddRangeAsync(accounts);

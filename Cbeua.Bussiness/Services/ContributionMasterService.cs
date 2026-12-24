@@ -185,10 +185,9 @@ namespace Cbeua.Bussiness.Services
 
                 if (approve)
                 {
-                    var details = await _repo.GetDetailsWithLookupsAsync(masterId);
-                    approvedCount = details.Count;
+                    var check = await _repo.CheckForApprovalAsync(masterId);
 
-                    if (!details.Any())
+                    if (check.TotalRows == 0)
                         return new CustomApiResponse
                         {
                             IsSucess = false,
@@ -196,7 +195,18 @@ namespace Cbeua.Bussiness.Services
                             StatusCode = 400
                         };
 
-                    var accounts = details.Select(d => new Accounts
+                    // Even one discrepancy blocks the whole contribution.
+                    if (check.HasDiscrepancies)
+                        return new CustomApiResponse
+                        {
+                            IsSucess = false,
+                            Error = $"Cannot approve. Resolve all discrepancies first. Parked: {check.Parked}, " +
+                                    $"New members: {check.NewMembers}, Wrong branch: {check.WrongBranch}, " +
+                                    $"Wrong circle: {check.WrongCircle}.",
+                            StatusCode = 400
+                        };
+
+                    var accounts = check.ReadyRows.Select(d => new Accounts
                     {
                         CircleId = d.CircleId,
                         BranchId = d.BranchId,
@@ -205,10 +215,11 @@ namespace Cbeua.Bussiness.Services
                         YearOf = d.YearOf,
                         Amount = d.Amount,
                         Reference = "Bank File",
-                        Remark = "Monthly Contribution",
+                        Remark = $"{d.ContributionMasterId}/{d.ContributionDetailId}",
                         TransMode = 8,
                     }).ToList();
 
+                    approvedCount = accounts.Count;
                     await _repo.AddAccountsRangeAsync(accounts);
 
                     master.isApproved = true;
