@@ -72,8 +72,6 @@ namespace Cbeua.Bussiness.Services
             }
         }
 
-      
-
         public async Task<CustomApiResponse> DeleteAsync(long masterId)
         {
             try
@@ -160,10 +158,61 @@ namespace Cbeua.Bussiness.Services
             }
         }
 
+        // Read-only: what pressing Approve would post now, and what would stay pending.
+        public async Task<CustomApiResponse> GetApprovalPreviewAsync(long masterId)
+        {
+            try
+            {
+                if (await _repo.GetById(masterId) == null)
+                    return new CustomApiResponse
+                    {
+                        IsSucess = false,
+                        Error = "Contribution master not found",
+                        StatusCode = 404
+                    };
+
+                var check = await _repo.CheckForApprovalAsync(masterId);
+                var readyAmount = check.ReadyRows.Sum(r => r.Amount);
+
+                return new CustomApiResponse
+                {
+                    IsSucess = true,
+                    StatusCode = 200,
+                    Value = new
+                    {
+                        TotalEntries = check.TotalRows,
+                        check.TotalAmount,
+                        ReadyEntries = check.ReadyRows.Count,
+                        ReadyAmount = readyAmount,
+                        PendingEntries = check.TotalRows - check.PostedRows - check.ReadyRows.Count,
+                        PendingAmount = check.TotalAmount - check.PostedAmount - readyAmount,
+                        PostedEntries = check.PostedRows,
+                        check.PostedAmount,
+                        // One row can have more than one problem.
+                        ParkedCount = check.Parked,
+                        NewMemberCount = check.NewMembers,
+                        WrongBranchCount = check.WrongBranch,
+                        WrongCircleCount = check.WrongCircle
+                    }
+                };
+            }
+            catch (Exception ex)
+            {
+                return new CustomApiResponse
+                {
+                    IsSucess = false,
+                    Error = $"Exception: {ex.Message} | Inner: {ex.InnerException?.Message}",
+                    StatusCode = 500
+                };
+            }
+        }
+
         public async Task<CustomApiResponse> ApproveAsync(long masterId, int currentUserId, bool approve)
         {
             try
             {
+                using var gate = await _repo.LockPostingAsync();
+
                 var master = await _repo.GetById(masterId);
                 if (master == null)
                     return new CustomApiResponse
@@ -173,7 +222,11 @@ namespace Cbeua.Bussiness.Services
                         StatusCode = 404
                     };
 
-                if (master.ContributionStatus?.Trim().ToLower() != "forwarded")
+                var status = master.ContributionStatus?.Trim().ToLower();
+                bool secondApproval = status == "approved";
+
+                // An approved contribution can be approved again (pending rows), but not rejected.
+                if (status != "forwarded" && !(secondApproval && approve))
                     return new CustomApiResponse
                     {
                         IsSucess = false,
@@ -187,51 +240,29 @@ namespace Cbeua.Bussiness.Services
                 {
                     var check = await _repo.CheckForApprovalAsync(masterId);
 
-                    if (check.TotalRows == 0)
+                    // ReadyRows = clean rows that are not yet in Accounts.
+                    // Parked, new member, wrong branch and wrong circle rows stay pending.
+                    if (check.ReadyRows.Count == 0)
                         return new CustomApiResponse
                         {
                             IsSucess = false,
-                            Error = "No details found to approve.",
+                            Error = "No clean pending rows to approve.",
                             StatusCode = 400
                         };
 
-                    // Even one discrepancy blocks the whole contribution.
-                    if (check.HasDiscrepancies)
-                        return new CustomApiResponse
-                        {
-                            IsSucess = false,
-                            Error = $"Cannot approve. Resolve all discrepancies first. Parked: {check.Parked}, " +
-                                    $"New members: {check.NewMembers}, Wrong branch: {check.WrongBranch}, " +
-                                    $"Wrong circle: {check.WrongCircle}.",
-                            StatusCode = 400
-                        };
-
-                    var accounts = check.ReadyRows.Select(d => new Accounts
-                    {
-                        CircleId = d.CircleId,
-                        BranchId = d.BranchId,
-                        MemeberId = d.MemberId,
-                        MonthCode = d.MonthCode,
-                        YearOf = d.YearOf,
-                        Amount = d.Amount,
-                        Reference = "Bank File",
-                        Remark = $"{d.ContributionMasterId}/{d.ContributionDetailId}",
-                        TransMode = 8,
-                    }).ToList();
-
-                    approvedCount = accounts.Count;
-                    await _repo.AddAccountsRangeAsync(accounts);
+                    approvedCount = check.ReadyRows.Count;
+                    await _repo.AddReadyRowsAsync(check.ReadyRows);
 
                     master.isApproved = true;
                     master.ContributionStatus = "Approved";
-                    master.ApprovedDate = DateTime.UtcNow.ToString();
+                    master.ApprovedDate = DateTime.UtcNow.ToString("o");
                     master.ApprovedBy = currentUserId.ToString();
                 }
                 else
                 {
                     master.isApproved = false;
                     master.ContributionStatus = "Rejected";
-                    master.ApprovedDate = DateTime.UtcNow.ToString();
+                    master.ApprovedDate = DateTime.UtcNow.ToString("o");
                     master.ApprovedBy = currentUserId.ToString();
                 }
 
@@ -257,6 +288,7 @@ namespace Cbeua.Bussiness.Services
                 };
             }
         }
+
         public async Task<CustomApiResponse> GetParkedDetailsAsync(long masterId, int pageNumber, int pageSize)
         {
             try

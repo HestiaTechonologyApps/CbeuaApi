@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
+
 namespace Cbeua.Domain.Interfaces.IRepositories
 {
     public interface IContributionDetailRepository
@@ -29,5 +30,8 @@ namespace Cbeua.Domain.Interfaces.IRepositories
 
         /// <summary>Parks the given (not yet parked) details of the master; returns rows parked.</summary>
         Task<int> ParkDetailsAsync(long masterId, IEnumerable<long> detailIds, string parkReason);
+
+        
+       
     }
 }

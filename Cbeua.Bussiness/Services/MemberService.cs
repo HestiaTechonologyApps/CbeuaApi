@@ -4,6 +4,7 @@ using Cbeua.Domain.Entities;
 using Cbeua.Domain.Interfaces.IRepositories;
 using Cbeua.Domain.Interfaces.IServices;
 using Microsoft.AspNetCore.Rewrite;
+using Microsoft.Extensions.Logging;
 using Microsoft.EntityFrameworkCore;
 using System;
 using System.Collections.Generic;
@@ -18,12 +19,17 @@ namespace Cbeua.Bussiness.Services
     {
         private readonly IMemberRepository _repo;
         private readonly IAuditRepository _auditRepository;
+        private readonly IContributionMasterRepository _contributionRepo;
+        private readonly ILogger<MemberService> _logger;
         public String AuditTableName { get; set; } = "MEMBER";
 
-        public MemberService(IMemberRepository repo, IAuditRepository auditRepository)
+        public MemberService(IMemberRepository repo, IAuditRepository auditRepository,
+            IContributionMasterRepository contributionRepo, ILogger<MemberService> logger)
         {
             _repo = repo;
             _auditRepository = auditRepository;
+            _contributionRepo = contributionRepo;
+            _logger = logger;
         }
 
         public async Task<List<MemberDTO>> GetAllAsync()
@@ -57,6 +63,7 @@ namespace Cbeua.Bussiness.Services
                newEntity: member,
                changedBy: "System"
             );
+            await PostPendingContributionsAsync(member);
             return await ConvertMemberToDTO(member);
         }
 
@@ -120,6 +127,20 @@ namespace Cbeua.Bussiness.Services
             };
         }
 
+        // Sends pending rows of already approved months to Accounts once this member fixes them.
+        // A failure here must not undo the save; the rows stay pending.
+        private async Task PostPendingContributionsAsync(Member member)
+        {
+            try
+            {
+                await _contributionRepo.PostFixedMemberAsync(member.StaffNo);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Posting pending contributions failed after saving member {Id}", member.MemberId);
+            }
+        }
+
         public async Task<bool> UpdateAsync(Member member)
         {
             var oldentity = await _repo.GetByIdAsync(member.MemberId);
@@ -143,6 +164,7 @@ namespace Cbeua.Bussiness.Services
                newEntity: member,
                changedBy: "System"
             );
+            await PostPendingContributionsAsync(member);
             return true;
         }
 
