@@ -1,6 +1,7 @@
 ﻿using Cbeua.Domain.DTO;
 using Cbeua.Domain.DTO.Cbeua.Domain.DTO;
 using Cbeua.Domain.Entities;
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
@@ -20,6 +21,14 @@ namespace Cbeua.Domain.Interfaces.IRepositories
         Task<ApprovalCheckDto> CheckForApprovalAsync(long masterId);
         Task<List<ParkedDetailDto>> GetParkedDetailsAsync(long masterId);
         Task AddAccountsRangeAsync(List<Accounts> accounts);
+        Task AddReadyRowsAsync(IEnumerable<AccountReadyDto> rows);
+        // Hold this while checking and saving, so the same row cannot be posted twice.
+        Task<IDisposable> LockPostingAsync();
+        // Automatic posting of fixed rows in months that are already approved.
+        Task<int> PostFixedDetailAsync(long masterId, long detailId);
+        Task<int> PostFixedMemberAsync(int staffNo);
+        Task<int> PostFixedBranchAsync(int dpCode);
+        Task<int> PostFixedCircleAsync(int circleCode);
         Task<bool> ContributionExistsForMonthYearAsync(string month, string year);
         Task SaveChangesAsync();
     }

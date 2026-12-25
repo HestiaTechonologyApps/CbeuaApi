@@ -31,6 +31,9 @@ namespace Cbeua.Domain.DTO
             public int WrongCircle { get; set; }
             public bool HasDiscrepancies => Parked + NewMembers + WrongBranch + WrongCircle > 0;
             public int TotalRows { get; set; }
+            public decimal TotalAmount { get; set; }
+            public int PostedRows { get; set; }
+            public decimal PostedAmount { get; set; }
             public List<AccountReadyDto> ReadyRows { get; set; } = new();
         }
         public class AccountReadyDto

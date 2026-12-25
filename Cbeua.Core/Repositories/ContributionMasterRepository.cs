@@ -5,8 +5,11 @@ using Cbeua.Domain.Interfaces.IRepositories;
 using Cbeua.InfraCore.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Cbeua.Core.Repositories
@@ -14,12 +17,14 @@ namespace Cbeua.Core.Repositories
     public class ContributionMasterRepository : IContributionMasterRepository
     {
         private readonly AppDbContext _context;
+        private readonly IMemoryCache _cache;
 
-        public ContributionMasterRepository(AppDbContext context)
+        public ContributionMasterRepository(AppDbContext context, IMemoryCache cache)
         {
             _context = context;
+            _cache = cache;
         }
-        
+
 
         public async Task<List<ContributionMasterListDTO>> GetAllContributionMasters()
         {
@@ -86,7 +91,7 @@ namespace Cbeua.Core.Repositories
                     ApprovedBy = master.ApprovedBy,
                     ApprovedDate = master.ApprovedDate,
                     YearOf = year.YearOf,
-                    MonthName=month.MonthName,
+                    MonthName = month.MonthName,
                 }
             ).FirstOrDefaultAsync();
         }
@@ -194,6 +199,34 @@ namespace Cbeua.Core.Repositories
                     .ToListAsync())
                 .ToHashSet();
 
+            // Members already paid for this month by something other than this contribution's
+            // own rows (older approvals saved the remark "Monthly Contribution", and a
+            // re-uploaded month has a new master id). Do not post them again.
+            var postedElsewhere = new HashSet<int>();
+            if (rows.Count > 0)
+            {
+                int month = int.Parse(rows[0].Month);
+                int year = int.Parse(rows[0].Year);
+
+                var paidMemberIds = await _context.Accounts.AsNoTracking()
+                    .Where(a => a.TransMode == 8 && a.MonthCode == month && a.YearOf == year
+                             && (a.Remark == null || !a.Remark.StartsWith(prefix)))
+                    .Select(a => a.MemeberId)
+                    .ToListAsync();
+
+                if (paidMemberIds.Count > 0)
+                {
+                    // Include deleted members: a member may have been deleted and added again.
+                    var staffNoById = await _context.Members.AsNoTracking()
+                        .Select(m => new { m.MemberId, m.StaffNo })
+                        .ToDictionaryAsync(m => m.MemberId, m => m.StaffNo);
+
+                    foreach (var id in paidMemberIds)
+                        if (staffNoById.TryGetValue(id, out var paidStaffNo))
+                            postedElsewhere.Add(paidStaffNo);
+                }
+            }
+
             var result = new ApprovalCheckDto { TotalRows = rows.Count };
 
             foreach (var d in rows)
@@ -211,10 +244,17 @@ namespace Cbeua.Core.Repositories
                 if (!hasBranch) result.WrongBranch++;
                 if (!hasCircle) result.WrongCircle++;
 
-                if (d.isParked || !isMember || !hasBranch || !hasCircle) continue;
+                result.TotalAmount += d.Amount;
 
                 var remark = $"{masterId}/{d.ContributionDetailId}";
-                if (posted.Contains(remark)) continue;
+                if (posted.Contains(remark) || (isMember && postedElsewhere.Contains(staffNo)))
+                {
+                    result.PostedRows++;
+                    result.PostedAmount += d.Amount;
+                    continue;
+                }
+
+                if (d.isParked || !isMember || !hasBranch || !hasCircle) continue;
 
                 result.ReadyRows.Add(new AccountReadyDto
                 {
@@ -235,7 +275,126 @@ namespace Cbeua.Core.Repositories
         {
             await _context.Accounts.AddRangeAsync(accounts);
         }
-       
+
+        public async Task AddReadyRowsAsync(IEnumerable<AccountReadyDto> rows)
+        {
+            await _context.Accounts.AddRangeAsync(rows.Select(d => new Accounts
+            {
+                CircleId = d.CircleId,
+                BranchId = d.BranchId,
+                MemeberId = d.MemberId,
+                MonthCode = d.MonthCode,
+                YearOf = d.YearOf,
+                Amount = d.Amount,
+                Reference = "Bank File",
+                Remark = $"{d.ContributionMasterId}/{d.ContributionDetailId}",
+                TransMode = 8,
+            }));
+        }
+
+        // One posting at a time within this API instance.
+        private static readonly SemaphoreSlim PostingGate = new(1, 1);
+
+        public async Task<IDisposable> LockPostingAsync()
+        {
+            await PostingGate.WaitAsync();
+            return new Releaser();
+        }
+
+        private sealed class Releaser : IDisposable
+        {
+            public void Dispose() => PostingGate.Release();
+        }
+
+        public Task<int> PostFixedDetailAsync(long masterId, long detailId) =>
+            PostFixedRowsAsync(_context.ContributionDetails
+                .Where(d => d.ContributionMasterId == masterId && d.ContributionDetailId == detailId));
+
+        public Task<int> PostFixedMemberAsync(int staffNo)
+        {
+            var text = staffNo.ToString();
+            return PostFixedRowsAsync(_context.ContributionDetails.Where(d => d.StaffNo == text));
+        }
+
+        public Task<int> PostFixedBranchAsync(int dpCode)
+        {
+            var text = dpCode.ToString();
+            return PostFixedRowsAsync(_context.ContributionDetails.Where(d => d.DpCode == text));
+        }
+
+        public Task<int> PostFixedCircleAsync(int circleCode) =>
+            PostFixedRowsAsync(_context.ContributionDetails.Where(d => d.Circle == circleCode));
+
+        // After a member, branch or circle is saved, the discrepancy lists and the
+        // "New Members" count on the contribution must not keep showing the old data.
+        private async Task RefreshDiscrepancyScreensAsync(IQueryable<ContributionDetail> fixedRows)
+        {
+            _cache.Remove("lookup:staffnos");
+            _cache.Remove("lookup:dpcodes");
+            _cache.Remove("lookup:circles");
+
+            var masterIds = await fixedRows.Select(d => d.ContributionMasterId).Distinct().ToListAsync();
+            if (masterIds.Count == 0) return;
+
+            var staffNos = (await _context.Members.AsNoTracking()
+                .Where(m => !m.IsDeleted).Select(m => m.StaffNo).ToListAsync()).ToHashSet();
+
+            foreach (var masterId in masterIds)
+            {
+                _cache.Remove($"ids:NEWMEMBERS:{masterId}");
+                _cache.Remove($"ids:WRONGBRANCH:{masterId}");
+
+                var master = await _context.ContributionMasters
+                    .FirstOrDefaultAsync(m => m.ContributionMasterId == masterId);
+                if (master == null) continue;
+
+                var rowStaffNos = await _context.ContributionDetails.AsNoTracking()
+                    .Where(d => d.ContributionMasterId == masterId)
+                    .Select(d => d.StaffNo)
+                    .ToListAsync();
+
+                master.NewMemberCount = rowStaffNos
+                    .Count(n => !int.TryParse(n?.Trim(), out var staffNo) || !staffNos.Contains(staffNo))
+                    .ToString();
+            }
+
+            await _context.SaveChangesAsync();
+        }
+
+        // Posts only the given rows, only for approved contributions, and only when
+        // nothing is wrong with them any more.
+        private async Task<int> PostFixedRowsAsync(IQueryable<ContributionDetail> fixedRows)
+        {
+            using var gate = await LockPostingAsync();
+
+            await RefreshDiscrepancyScreensAsync(fixedRows);
+
+            var candidates = await (
+                from d in fixedRows
+                join m in _context.ContributionMasters
+                    on d.ContributionMasterId equals m.ContributionMasterId
+                where !d.isParked && m.ContributionStatus.Trim().ToUpper() == "APPROVED"
+                select new { d.ContributionMasterId, d.ContributionDetailId })
+                .AsNoTracking()
+                .ToListAsync();
+
+            int count = 0;
+
+            foreach (var group in candidates.GroupBy(c => c.ContributionMasterId))
+            {
+                var ids = group.Select(c => c.ContributionDetailId).ToHashSet();
+                var check = await CheckForApprovalAsync(group.Key);
+                var ready = check.ReadyRows.Where(r => ids.Contains(r.ContributionDetailId)).ToList();
+                if (ready.Count == 0) continue;
+
+                await AddReadyRowsAsync(ready);
+                await _context.SaveChangesAsync();
+                count += ready.Count;
+            }
+
+            return count;
+        }
+
         public async Task<bool> ContributionExistsForMonthYearAsync(string month, string year)
         {
             return await _context.ContributionMasters

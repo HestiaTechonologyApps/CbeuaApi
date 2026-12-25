@@ -3,6 +3,7 @@ using Cbeua.Domain.Entities;
 using Cbeua.Domain.Interfaces.IRepositories;
 using Cbeua.Domain.Interfaces.IServices;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -15,12 +16,17 @@ namespace Cbeua.Bussiness.Services
     {
         private readonly ICircleRepository _repo;
         private readonly IAuditRepository _auditRepository;
+        private readonly IContributionMasterRepository _contributionRepo;
+        private readonly ILogger<CircleService> _logger;
         public String AuditTableName { get; set; } = "CIRCLE";
 
-        public CircleService(ICircleRepository repo, IAuditRepository auditRepository)
+        public CircleService(ICircleRepository repo, IAuditRepository auditRepository,
+            IContributionMasterRepository contributionRepo, ILogger<CircleService> logger)
         {
             _repo = repo;
             _auditRepository = auditRepository;
+            _contributionRepo = contributionRepo;
+            _logger = logger;
         }
 
         public async Task<List<CircleDTO>> GetAllAsync()
@@ -50,6 +56,7 @@ namespace Cbeua.Bussiness.Services
                changedBy: "System" // Replace with actual user info
             );
 
+            await PostPendingContributionsAsync(circle);
             return await ConvertCircleToDTO(circle);
         }
 
@@ -66,6 +73,21 @@ namespace Cbeua.Bussiness.Services
             circleDTO.DateTo = circle.DateTo;
             circleDTO.IsDeleted = circle.IsDeleted; // ✅ ADDED
             return circleDTO;
+        }
+
+        // Sends pending rows of already approved months to Accounts once this circle fixes them.
+        // A failure here must not undo the save; the rows stay pending.
+        private async Task PostPendingContributionsAsync(Circle circle)
+        {
+            if (circle.CircleCode == null) return;
+            try
+            {
+                await _contributionRepo.PostFixedCircleAsync(circle.CircleCode.Value);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Posting pending contributions failed after saving circle {Id}", circle.CircleId);
+            }
         }
 
         public async Task<bool> UpdateAsync(Circle circle)
@@ -85,6 +107,7 @@ namespace Cbeua.Bussiness.Services
                newEntity: circle,
                changedBy: "System" // Replace with actual user info
             );
+            await PostPendingContributionsAsync(circle);
 
             return true;
         }

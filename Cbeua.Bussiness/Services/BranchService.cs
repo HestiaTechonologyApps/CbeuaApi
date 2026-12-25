@@ -3,6 +3,7 @@ using Cbeua.Domain.Entities;
 using Cbeua.Domain.Interfaces.IRepositories;
 using Cbeua.Domain.Interfaces.IServices;
 using Microsoft.AspNetCore.Rewrite;
+using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -15,12 +16,17 @@ namespace Cbeua.Bussiness.Services
     {
         private readonly IBranchRepository _repo;
         private readonly IAuditRepository _auditRepository;
+        private readonly IContributionMasterRepository _contributionRepo;
+        private readonly ILogger<BranchService> _logger;
         public String AuditTableName { get; set; } = "BRANCH";
 
-        public BranchService(IBranchRepository repo, IAuditRepository auditRepository)
+        public BranchService(IBranchRepository repo, IAuditRepository auditRepository,
+            IContributionMasterRepository contributionRepo, ILogger<BranchService> logger)
         {
             _repo = repo;
             _auditRepository = auditRepository;
+            _contributionRepo = contributionRepo;
+            _logger = logger;
         }
 
         public async Task<List<BranchDTO>> GetAllAsync()
@@ -54,6 +60,7 @@ namespace Cbeua.Bussiness.Services
                changedBy: "System" // Replace with actual user info
             );
 
+            await PostPendingContributionsAsync(branch);
             return await ConvertBranchToDTO(branch);
         }
 
@@ -75,6 +82,20 @@ namespace Cbeua.Bussiness.Services
             return branchDTO;
         }
 
+        // Sends pending rows of already approved months to Accounts once this branch fixes them.
+        // A failure here must not undo the save; the rows stay pending.
+        private async Task PostPendingContributionsAsync(Branch branch)
+        {
+            try
+            {
+                await _contributionRepo.PostFixedBranchAsync(branch.DpCode);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Posting pending contributions failed after saving branch {Id}", branch.BranchId);
+            }
+        }
+
         public async Task<bool> UpdateAsync(Branch branch)
         {
             var oldentity = await _repo.GetByIdAsync(branch.BranchId);
@@ -92,6 +113,7 @@ namespace Cbeua.Bussiness.Services
                newEntity: branch,
                changedBy: "System" // Replace with actual user info
             );
+            await PostPendingContributionsAsync(branch);
 
             return true;
         }

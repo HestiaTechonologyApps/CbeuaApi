@@ -542,6 +542,14 @@ namespace Cbeua.Core.Repositories
             _context.ContributionDetails.RemoveRange(details);
         }
 
+        // Single set-based DELETE instead of loading every detail and deleting row by row.
+        public async Task DeleteContributionDetailsByMasterIdAsync(long masterId)
+        {
+            await _context.ContributionDetails
+                .Where(d => d.ContributionMasterId == masterId)
+                .ExecuteDeleteAsync();
+        }
+
         public void RemoveContributionMaster(ContributionMaster master)
         {
             _context.ContributionMasters.Remove(master);

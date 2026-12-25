@@ -27,7 +27,7 @@ namespace Cbeua.Api.Controllers
             return result.IsSucess ? Ok(result) : StatusCode(result.StatusCode, result);
         }
 
-      
+
         [HttpGet("{masterId}")]
         public async Task<IActionResult> GetById(long masterId)
         {
@@ -35,8 +35,8 @@ namespace Cbeua.Api.Controllers
             return result.IsSucess ? Ok(result) : StatusCode(result.StatusCode, result);
         }
 
-     
-       
+
+
 
         [HttpDelete("{masterId}")]
         public async Task<IActionResult> Delete(long masterId)
@@ -45,7 +45,7 @@ namespace Cbeua.Api.Controllers
             return result.IsSucess ? Ok(result) : StatusCode(result.StatusCode, result);
         }
 
-        
+
         [HttpPost("{masterId}/forward")]
         public async Task<IActionResult> Forward(long masterId)
         {
@@ -53,6 +53,13 @@ namespace Cbeua.Api.Controllers
             return result.IsSucess ? Ok(result) : StatusCode(result.StatusCode, result);
         }
 
+
+        [HttpGet("{masterId}/approval-preview")]
+        public async Task<IActionResult> GetApprovalPreview(long masterId)
+        {
+            var result = await _service.GetApprovalPreviewAsync(masterId);
+            return result.IsSucess ? Ok(result) : StatusCode(result.StatusCode, result);
+        }
 
         [HttpGet("{masterId}/parked")]
         public async Task<IActionResult> GetParked(long masterId, [FromQuery] int pageNumber = 1, [FromQuery] int pageSize = 10)

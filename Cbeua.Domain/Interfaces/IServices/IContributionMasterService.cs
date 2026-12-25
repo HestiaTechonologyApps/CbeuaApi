@@ -10,6 +10,7 @@ namespace Cbeua.Domain.Interfaces.IServices
         Task<CustomApiResponse> GetParkedDetailsAsync(long masterId, int pageNumber, int pageSize);
         Task<CustomApiResponse> DeleteAsync(long masterId);
         Task<CustomApiResponse> ForwardAsync(long masterId);
+        Task<CustomApiResponse> GetApprovalPreviewAsync(long masterId);
         Task<CustomApiResponse> ApproveAsync(long masterId, int currentUserId, bool approve);
     }
 }
