@@ -74,9 +74,11 @@ namespace Cbeua.Core.Repositories
             {
                 LogID = Guid.NewGuid(),
                 TableName = tableName.ToUpper(),
-                Action = action.ToUpper (),
+                Action = action.ToUpper(),
                 RecordID = recordId,
-                ChangedBy = _currentUser.Email,
+                ChangedBy = string.IsNullOrWhiteSpace(_currentUser.Email)
+                    ? _currentUser.UserId   // the token's NameIdentifier holds the username
+                    : _currentUser.Email,
                 ChangedAt = DateTime.UtcNow,
                 ChangeDetails = changeDetails
             };
@@ -90,11 +92,16 @@ namespace Cbeua.Core.Repositories
         public async Task<List<AuditLogDTO>> GetAuditLogsForEntityAsync(string tableName, int recordId)
         {
             var auditLogs = await _dbContext.AuditLogs
-                .Where(a => a.TableName.ToUpper () == tableName.ToLower() && a.RecordID == recordId)
+                .Where(a => a.TableName.ToUpper() == tableName.ToLower() && a.RecordID == recordId)
                 .OrderByDescending(a => a.ChangedAt)
                 .ToListAsync();
 
-            return ConvertToAuditLogDTOs(auditLogs);
+            var dtos = ConvertToAuditLogDTOs(auditLogs);
+
+            if (string.Equals(tableName, "MEMBER", StringComparison.OrdinalIgnoreCase))
+                await MakeMemberChangesReadableAsync(dtos);
+
+            return dtos;
         }
 
         /// <summary>
@@ -111,6 +118,63 @@ namespace Cbeua.Core.Repositories
         }
 
         #region Private Helper Methods
+
+        /// <summary>
+        /// Replaces column names and lookup IDs in member audit entries with readable text.
+        /// Done while reading, so entries already saved are covered too.
+        /// </summary>
+        private async Task MakeMemberChangesReadableAsync(List<AuditLogDTO> logs)
+        {
+            var statuses = await _dbContext.statuses.AsNoTracking()
+                .ToDictionaryAsync(x => x.StatusId.ToString(), x => x.Name);
+            var branches = await _dbContext.Branches.AsNoTracking()
+                .ToDictionaryAsync(x => x.BranchId.ToString(), x => x.Name);
+            var designations = await _dbContext.Designations.AsNoTracking()
+                .ToDictionaryAsync(x => x.DesignationId.ToString(), x => x.Name);
+            var categories = await _dbContext.Categories.AsNoTracking()
+                .ToDictionaryAsync(x => x.CategoryId.ToString(), x => x.Name);
+
+            // Item arrives upper-cased from the parse methods
+            var fields = new Dictionary<string, (string Label, Dictionary<string, string>? Names)>
+            {
+                ["STATUSID"] = ("Status", statuses),
+                ["BRANCHID"] = ("Branch", branches),
+                ["DESIGNATIONID"] = ("Designation", designations),
+                ["CATEGORYID"] = ("Category", categories),
+                ["STAFFNO"] = ("Staff No", null),
+                ["OLDSTAFFNO"] = ("Old Staff No", null),
+                ["NAME"] = ("Name", null),
+                ["GENDERID"] = ("Gender", null),
+                ["DOB"] = ("Date of Birth", null),
+                ["DOJ"] = ("Date of Joining", null),
+                ["DOJTOSCHEME"] = ("Date of Joining Scheme", null),
+                ["ISREGCOMPLETED"] = ("Registration Completed", null),
+                ["NOMINEE"] = ("Nominee", null),
+                ["NOMINEERELATION"] = ("Nominee Relation", null),
+                ["NOMINEEIDENTITY"] = ("Nominee Identity", null),
+                ["PROFILEIMAGESRC"] = ("Profile Image", null),
+                ["UNIONMEMBER"] = ("Union Member", null),
+                ["TOTALREFUND"] = ("Total Refund", null),
+            };
+
+            foreach (var log in logs)
+            {
+                // Bookkeeping columns, not something the user edited
+                log.Changes.RemoveAll(c => c.Item is "MODIFIEDBYUSERID" or "MODIFIEDDATE");
+
+                foreach (var change in log.Changes)
+                {
+                    if (!fields.TryGetValue(change.Item, out var field)) continue;
+
+                    change.Item = field.Label;
+                    if (field.Names == null) continue;
+
+                    // Keep the raw value if the ID is not found (e.g. "NULL" or "N/A")
+                    change.From = field.Names.GetValueOrDefault(change.From, change.From);
+                    change.TO = field.Names.GetValueOrDefault(change.TO, change.TO);
+                }
+            }
+        }
 
         /// <summary>
         /// Gets all scalar properties of type T (excludes navigation properties)
@@ -277,7 +341,7 @@ namespace Cbeua.Core.Repositories
             // Compare values
             return oldValue.Equals(newValue);
         }
-      
+
 
         /// <summary>
         /// Converts AuditLog entities to AuditLogDTOs with parsed ChangeDetails
@@ -295,7 +359,7 @@ namespace Cbeua.Core.Repositories
                     Action = auditLog.Action,
                     RecordID = auditLog.RecordID,
                     ChangedBy = auditLog.ChangedBy,
-                    ChangedAt = CustomDateHelper.ConvertToLocalTimeFormat(auditLog.ChangedAt) ,
+                    ChangedAt = CustomDateHelper.ConvertToLocalTimeFormat(auditLog.ChangedAt),
                     ChangeDetails = "",// no need to show json string
                     Changes = ParseChangeDetails(auditLog.ChangeDetails, auditLog.Action)
                 };
