@@ -144,7 +144,7 @@ namespace Cbeua.Core.Repositories
                 ["STAFFNO"] = ("Staff No", null),
                 ["OLDSTAFFNO"] = ("Old Staff No", null),
                 ["NAME"] = ("Name", null),
-                ["GENDERID"] = ("Gender", null),
+                ["GENDERID"] = ("Gender", new() { ["0"] = "Male", ["1"] = "Female", ["2"] = "Others" }),
                 ["DOB"] = ("Date of Birth", null),
                 ["DOJ"] = ("Date of Joining", null),
                 ["DOJTOSCHEME"] = ("Date of Joining Scheme", null),
