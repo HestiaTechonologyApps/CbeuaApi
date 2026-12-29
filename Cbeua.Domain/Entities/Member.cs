@@ -47,7 +47,7 @@ namespace Cbeua.Domain.Entities
         public int ModifiedByUserId { get; set; }
         public DateTime? ModifiedDate { get; set; }
 
-        public string Nominee { get; set; } = "";
+         public string Nominee { get; set; } = "";
         public string ProfileImageSrc { get; set; } = "";
 
         public string NomineeRelation { get; set; } = "";
